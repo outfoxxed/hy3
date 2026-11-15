@@ -93,23 +93,34 @@ jobs:
             -S hyprland -B hyprland/build
           make -C hyprland installheaders PREFIX=/tmp/headers
 
-          git worktree add /tmp/hy3 "$HY3_COMMIT"
           export PKG_CONFIG_PATH="/tmp/headers/share/pkgconfig:${PKG_CONFIG_PATH:-}"
 
           # stop unless these headers match the release and pkg-config finds them
           grep -q "$HYPRLAND_COMMIT" /tmp/headers/include/hyprland/src/version.h
           pkg-config --cflags hyprland | grep -q /tmp/headers
 
-          # run what hyprpm runs: the build commands in the pinned commit's manifest
-          cd /tmp/hy3
-          mapfile -t commands < <(sed -n '/^build = \[/,/^]/ s/^[[:space:]]*"\(.*\)",\{0,1\}$/\1/p' hyprpm.toml)
-          for command in "${commands[@]}"; do eval "$command"; done
-          test -f "$(sed -n 's/^output = "\(.*\)"$/\1/p' hyprpm.toml)"
+          # the branch tip can already target unreleased hyprland, so fall back to
+          # the commit the previous release points to when the tip does not build
+          for commit in "$(git rev-parse HEAD)" "$HY3_COMMIT"; do
+            git worktree add "/tmp/hy3-$commit" "$commit"
+
+            # run what hyprpm runs: the build commands in the pinned commit's manifest
+            if (
+              cd "/tmp/hy3-$commit" || exit 1
+              mapfile -t commands < <(sed -n '/^build = \[/,/^]/ s/^[[:space:]]*"\(.*\)",\{0,1\}$/\1/p' hyprpm.toml)
+              for command in "${commands[@]}"; do eval "$command" || exit 1; done
+              test -f "$(sed -n 's/^output = "\(.*\)"$/\1/p' hyprpm.toml)"
+            ); then
+              echo "PIN_COMMIT=$commit" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          exit 1
 
       - name: Add the pin and push it
         run: |
           # insert before the "]" that closes commit_pins
-          sed -i "0,/^]$/s|^]$|\t[\"$HYPRLAND_COMMIT\", \"$HY3_COMMIT\"], # ${TAG#v}\n]|" hyprpm.toml
+          sed -i "0,/^]$/s|^]$|\t[\"$HYPRLAND_COMMIT\", \"$PIN_COMMIT\"], # ${TAG#v}\n]|" hyprpm.toml
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
