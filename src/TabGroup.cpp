@@ -20,6 +20,7 @@
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/render/OpenGL.hpp>
+#include <hyprland/src/render/decorations/BorderGeometry.hpp>
 #include <hyprland/src/render/Texture.hpp>
 #include <hyprland/src/config/shared/animation/AnimationTree.hpp>
 #include <hyprutils/math/Box.hpp>
@@ -245,7 +246,7 @@ void Hy3TabBarEntry::render(Render::CRenderContext& ctx, float scale, CBox& box,
 	    *blur,
 	    color,
 	    border_color,
-	    *border_width,
+	    Render::borderSizeInPixels(*border_width, scale),
 	    radius
 	);
 
@@ -755,7 +756,6 @@ std::pair<CBox, CBox> Hy3TabGroup::getRenderBB(Render::CRenderContext& ctx) cons
 }
 
 void Hy3TabGroup::renderTabBar(Render::CRenderContext& ctx) {
-	static const auto window_rounding = CConfigValue<Config::INTEGER>("decoration:rounding");
 	static const auto enter_from_top = CConfigValue<Config::INTEGER>("plugin:hy3:tabs:from_top");
 	static const auto padding = CConfigValue<Config::INTEGER>("plugin:hy3:tabs:padding");
 	static const auto padding_horizontal =
@@ -821,14 +821,23 @@ void Hy3TabGroup::renderTabBar(Render::CRenderContext& ctx) {
 			auto wsize = window->size(IGeometric::GEOMETRIC_CURRENT);
 
 			CBox window_box = {wpos.x, wpos.y, wsize.x, wsize.y};
-			auto border = window->presentation().borderSize();
-			auto radius = sc<int>(*window_rounding) + border;
+			auto& presentation = window->presentation();
+			auto border = presentation.borderSize();
+			auto power = presentation.roundingPower();
+			// Outer border rounding, as computed by CHyprDropShadowDecoration.
+			auto correction = border * (M_SQRT2 - 1) * std::max(2.0 - power, 0.0);
+			auto radius = presentation.rounding().expanded(border - correction) * scale;
 			window_box.expand(border);
 			// scaleBox(&window_box, scale);
 			window_box.scale(scale);
 
 			if (window_box.width > 0 && window_box.height > 0)
-				Render::GL::g_pHyprOpenGL->renderRect(ctx, window_box, CHyprColor(0, 0, 0, 0), { .round = radius });
+				Render::GL::g_pHyprOpenGL->renderRect(
+				    ctx,
+				    window_box,
+				    CHyprColor(0, 0, 0, 0),
+				    {.round = radius, .roundingPower = power}
+				);
 		}
 
 		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);

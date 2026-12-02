@@ -1,6 +1,6 @@
 {
   inputs = {
-    hyprland.url = "github:hyprwm/hyprland/0aa6745f705f2c4b0a5004eb019ef76e5bbdb426";
+    hyprland.url = "github:hyprwm/hyprland/289e195da8428929037bb4de75e394ff3b2d7a4e";
   };
 
   outputs = {
