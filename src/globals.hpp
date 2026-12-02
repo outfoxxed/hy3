@@ -6,7 +6,6 @@
 #include <hyprland/src/workspace/HLWorkspace.hpp>
 #include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
-#include <hyprlang.hpp>
 
 #include "Hy3Layout.hpp"
 #include "TabGroup.hpp"
