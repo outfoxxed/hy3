@@ -89,7 +89,17 @@ void Hy3Render::renderTab(
 	GLCALL(glUniform1f(shader.borderWidth, borderWidth));
 
 	GLCALL(glBindVertexArray(shader.program->getUniformLocation(SHADER_SHADER_VAO)));
-	GLCALL(glDrawArrays(GL_TRIANGLE_STRIP, 0, 4));
+
+	// Outside the frame's damage the buffer still holds an earlier frame, tab
+	// included, so drawing there blends the tab over itself again
+	CRegion damageClip {rbox.x, rbox.y, rbox.w, rbox.h};
+	damageClip.intersect(rdata.damage);
+	damageClip.forEachRect([&](const auto& rect) {
+		g_pHyprOpenGL->scissor(ctx, &rect, rdata.transformDamage);
+		GLCALL(glDrawArrays(GL_TRIANGLE_STRIP, 0, 4));
+	});
+	g_pHyprOpenGL->scissor(ctx, nullptr);
+
 	GLCALL(glBindVertexArray(0));
 
 	if (blur) {

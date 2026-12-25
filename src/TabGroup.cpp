@@ -1,4 +1,5 @@
 #include "TabGroup.hpp"
+#include <cmath>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -755,6 +756,16 @@ std::pair<CBox, CBox> Hy3TabGroup::getRenderBB(Render::CRenderContext& ctx) cons
 	return std::make_pair(box, scaledBox);
 }
 
+// Damage checks truncate a fractional box to whole pixels, but tabs are drawn
+// rounded to the nearest pixel, so at a fractional scale the tab's last row can
+// fall outside the truncated box. When the damage covers only that row, a check
+// against the truncated box skips the tab, and the window beneath shows through
+static CBox coverPixels(const CBox& scaled) {
+	auto x1 = std::floor(scaled.x), y1 = std::floor(scaled.y);
+	auto x2 = std::ceil(scaled.x + scaled.w), y2 = std::ceil(scaled.y + scaled.h);
+	return CBox {x1, y1, x2 - x1 + 1, y2 - y1 + 1};
+}
+
 void Hy3TabGroup::renderTabBar(Render::CRenderContext& ctx) {
 	static const auto enter_from_top = CConfigValue<Config::INTEGER>("plugin:hy3:tabs:from_top");
 	static const auto padding = CConfigValue<Config::INTEGER>("plugin:hy3:tabs:padding");
@@ -771,13 +782,14 @@ void Hy3TabGroup::renderTabBar(Render::CRenderContext& ctx) {
 		pixman_region32 damage;
 		pixman_region32_init(&damage);
 
+		auto checkBox = coverPixels(scaledBox);
 		pixman_region32_intersect_rect(
 		    &damage,
 		    ctx.m_data.damage.pixman(),
-		    scaledBox.x,
-		    scaledBox.y,
-		    scaledBox.width,
-		    scaledBox.height
+		    checkBox.x,
+		    checkBox.y,
+		    checkBox.width,
+		    checkBox.height
 		);
 
 		this->bar.damaged = pixman_region32_not_empty(&damage);
@@ -933,7 +945,8 @@ bool Hy3TabPassElement::needsPrecomputeBlur(Render::CRenderContext& ctx) {
 }
 
 std::optional<CBox> Hy3TabPassElement::boundingBox(Render::CRenderContext& ctx) {
-	return this->group->getRenderBB(ctx).first;
+	auto scale = ctx.m_data.pMonitor->m_scale;
+	return coverPixels(this->group->getRenderBB(ctx).second).scale(1.0 / scale);
 }
 
 void findOverlappingWindows(Hy3Node& node, float height, std::vector<PHLWINDOWREF>& windows) {
