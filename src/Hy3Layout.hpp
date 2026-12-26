@@ -198,6 +198,9 @@ private:
 	CHyprSignalListener m_windowActiveListener;
 	CHyprSignalListener m_mouseButtonListener;
 
+	// Whether the pointer is over this layout's workspace, with no fullscreen window on it
+	bool isUnderPointer();
+
 	struct {
 		std::string raw_workspaces;
 		bool workspace_blacklist;

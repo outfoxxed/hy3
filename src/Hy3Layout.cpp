@@ -16,12 +16,14 @@
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/desktop/rule/Engine.hpp>
 #include <hyprland/src/managers/SeatManager.hpp>
+#include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/pointer/PointerController.hpp>
 #include <hyprland/src/pointer/PointerManager.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/plugins/PluginSystem.hpp>
+#include <hyprland/src/protocols/LayerShell.hpp>
 #include <hyprland/src/xwayland/XWayland.hpp>
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
 #include <hyprutils/math/Vector2D.hpp>
@@ -82,6 +84,23 @@ std::string operationWorkspaceForName(const std::string& workspace) {
 
 Hy3Node* findTabBarAt(Hy3Node& node, Vector2D pos, Hy3Node** focused_node);
 
+// Hyprland keeps pointer focus off a window whose modal dialog is open, so over its tab bar
+// the pointer focuses nothing, or a layer that sits below windows.
+static bool pointerSkippedWindow() {
+	if (g_pSessionLockManager->isSessionLocked()
+	    || g_layoutManager->dragController()->exclusiveDeviceGrab())
+		return false;
+
+	auto resource = g_pSeatManager->m_state.pointerFocus.lock();
+	if (!resource) return true;
+
+	auto surface = CWLSurface::fromResource(resource);
+	if (!surface) return false;
+
+	auto layer = Desktop::View::CLayerSurface::fromView(surface->view());
+	return layer && layer->m_layer <= ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM;
+}
+
 Hy3Layout::Hy3Layout() {
 	g_hy3Instances.insert(this);
 
@@ -107,18 +126,22 @@ Hy3Layout::Hy3Layout() {
 	    [this](IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
 		    if (event.state != 1 || event.button != 272) return;
 
-		    auto ptr_surface_resource = g_pSeatManager->m_state.pointerFocus.lock();
-		    if (!ptr_surface_resource) return;
+		    if (pointerSkippedWindow()) {
+			    if (!this->isUnderPointer()) return;
+		    } else {
+			    auto ptr_surface_resource = g_pSeatManager->m_state.pointerFocus.lock();
+			    if (!ptr_surface_resource) return;
 
-		    auto ptr_surface = CWLSurface::fromResource(ptr_surface_resource);
-		    if (!ptr_surface) return;
+			    auto ptr_surface = CWLSurface::fromResource(ptr_surface_resource);
+			    if (!ptr_surface) return;
 
-		    auto view = ptr_surface->view();
-		    auto* window = dynamic_cast<Desktop::View::CWindow*>(view.get());
-		    if (!window || window->isFloating() || Fullscreen::controller()->isFullscreen(window->m_self.lock())) return;
+			    auto view = ptr_surface->view();
+			    auto* window = dynamic_cast<Desktop::View::CWindow*>(view.get());
+			    if (!window || window->isFloating() || Fullscreen::controller()->isFullscreen(window->m_self.lock())) return;
 
-		    auto* node = this->getNodeFromWindow(window);
-		    if (!node) return;
+			    auto* node = this->getNodeFromWindow(window);
+			    if (!node) return;
+		    }
 
 		    Hy3Node* focus = nullptr;
 		    auto mouse_pos = g_pInputManager->getMouseCoordsInternal();
@@ -136,6 +159,17 @@ Hy3Layout::Hy3Layout() {
 		    info.cancelled = true;
 	    }
 	);
+}
+
+bool Hy3Layout::isUnderPointer() {
+	auto monitor =
+	    State::monitorState()->query().vec(g_pInputManager->getMouseCoordsInternal()).run();
+	if (!monitor) return false;
+
+	auto workspace = monitor->m_activeSpecialWorkspace ? monitor->m_activeSpecialWorkspace
+	                                                   : monitor->m_activeWorkspace;
+	return this->root && workspace == this->workspace()
+	    && !Fullscreen::controller()->hasFullscreen(workspace);
 }
 
 Hy3Layout::~Hy3Layout() {
@@ -1160,23 +1194,31 @@ void Hy3Layout::focusTab(
 	Hy3Node* tab_focused_node;
 
 	if (target == TabFocus::MouseLocation || mouse != TabFocusMousePriority::Ignore) {
-		// no surf focused at all
-		auto ptrSurfaceResource = g_pSeatManager->m_state.pointerFocus.lock();
-		if (!ptrSurfaceResource) return;
+		const bool skipped_window = pointerSkippedWindow();
 
-		auto ptrSurface = CWLSurface::fromResource(ptrSurfaceResource);
-		if (!ptrSurface) return;
+		if (skipped_window) {
+			if (!this->isUnderPointer()) return;
+		} else {
+			// no surf focused at all
+			auto ptrSurfaceResource = g_pSeatManager->m_state.pointerFocus.lock();
+			if (!ptrSurfaceResource) return;
 
-		// non window-parented surface focused, cant have a tab
-		auto view = ptrSurface->view();
-		auto* window = dynamic_cast<CWindow*>(view.get());
-		if (!window || window->isFloating()) return;
+			auto ptrSurface = CWLSurface::fromResource(ptrSurfaceResource);
+			if (!ptrSurface) return;
+
+			// non window-parented surface focused, cant have a tab
+			auto view = ptrSurface->view();
+			auto* window = dynamic_cast<CWindow*>(view.get());
+			if (!window || window->isFloating()) return;
+		}
 
 		auto mouse_pos = g_pInputManager->getMouseCoordsInternal();
 		tab_node = findTabBarAt(*node, mouse_pos, &tab_focused_node);
 		if (tab_node != nullptr) goto hastab;
 
-		if (target == TabFocus::MouseLocation || mouse == TabFocusMousePriority::Require) return;
+		if (skipped_window || target == TabFocus::MouseLocation
+		    || mouse == TabFocusMousePriority::Require)
+			return;
 	}
 
 	if (tab_node == nullptr) {
